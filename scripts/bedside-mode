@@ -1,0 +1,275 @@
+#!/bin/sh
+# Root helper: switch between bedside clock and PiWalletSV Pro.
+# Installed to /usr/local/sbin and allowed via /etc/sudoers.d/bedside-clock.
+#
+#   bedside-mode check    — verify wallet unit + helpers (no switch)
+#   bedside-mode wallet   — Wi‑Fi and Bluetooth off, start wallet, start touch idle watch
+#   bedside-mode clock    — stop wallet + idle watch, start clock (radios stay as they are)
+set -eu
+
+CONFIG="${BEDSIDE_CLOCK_CONFIG:-/opt/bedside-clock/config.yaml}"
+WALLET_UNIT="${BEDSIDE_WALLET_UNIT:-piwallet-touch.service}"
+CLOCK_UNIT="${BEDSIDE_CLOCK_UNIT:-bedside-clock.service}"
+PANEL_ON="/opt/bedside-clock/scripts/panel-on.sh"
+WIFI_HELPER="/usr/local/sbin/bedside-wifi"
+IDLE_WATCH="/usr/local/sbin/bedside-idle-watch"
+LOG="${BEDSIDE_MODE_LOG:-/var/log/bedside-mode.log}"
+ERR_FILE="${BEDSIDE_MODE_ERR:-/run/bedside-mode-error}"
+RFKILL_ROOT="${BEDSIDE_RFKILL_ROOT:-/sys/class/rfkill}"
+
+log() {
+  msg="$(date -Iseconds) $*"
+  echo "$msg"
+  echo "$msg" >>"$LOG" 2>/dev/null || true
+}
+
+fail() {
+  log "ERROR: $*"
+  echo "$*" >"$ERR_FILE" 2>/dev/null || true
+  echo "$*" >&2
+}
+
+clear_err() {
+  rm -f "$ERR_FILE" 2>/dev/null || true
+}
+
+idle_minutes() {
+  PY="/opt/bedside-clock/.venv/bin/python"
+  if [ -x "$PY" ] && [ -f "$CONFIG" ]; then
+    "$PY" - "$CONFIG" <<'PY' 2>/dev/null && return
+import sys
+import yaml
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    cfg = yaml.safe_load(f) or {}
+raw = (cfg.get("gesture") or {}).get("wallet_idle_minutes", 5)
+try:
+    minutes = max(1, int(raw))
+except (TypeError, ValueError):
+    minutes = 5
+print(minutes)
+PY
+  fi
+  if [ -f "$CONFIG" ]; then
+    mins=$(grep -E '^[[:space:]]*wallet_idle_minutes:' "$CONFIG" | head -1 | sed -E 's/.*:[[:space:]]*([0-9]+).*/\1/')
+    if [ -n "$mins" ]; then
+      echo "$mins"
+      return
+    fi
+  fi
+  echo 5
+}
+
+stop_helpers() {
+  # keep_self: do not stop the unit that is currently running this script.
+  keep_self="${1:-}"
+  systemctl stop bedside-return-clock.timer 2>/dev/null || true
+  systemctl stop bedside-return-clock.service 2>/dev/null || true
+  systemctl stop bedside-return-job.timer 2>/dev/null || true
+  systemctl stop bedside-idle-watch.service 2>/dev/null || true
+  if [ "$keep_self" != "keep-self" ]; then
+    systemctl stop bedside-return-job.service 2>/dev/null || true
+    systemctl stop bedside-handback.service 2>/dev/null || true
+  fi
+  systemctl reset-failed bedside-return-clock.timer 2>/dev/null || true
+  systemctl reset-failed bedside-return-clock.service 2>/dev/null || true
+  systemctl reset-failed bedside-return-job.timer 2>/dev/null || true
+  systemctl reset-failed bedside-idle-watch.service 2>/dev/null || true
+  if [ "$keep_self" != "keep-self" ]; then
+    systemctl reset-failed bedside-return-job.service 2>/dev/null || true
+    systemctl reset-failed bedside-handback.service 2>/dev/null || true
+  fi
+}
+
+start_idle_watch() {
+  minutes="$1"
+  secs=$((minutes * 60))
+  if [ ! -x "$IDLE_WATCH" ]; then
+    fail "missing $IDLE_WATCH — run install.sh"
+    return 1
+  fi
+  stop_helpers
+  if ! systemd-run \
+      --unit=bedside-idle-watch \
+      "$IDLE_WATCH" --seconds "$secs" >>"$LOG" 2>&1; then
+    fail "could not start touch idle watch"
+    return 1
+  fi
+  sleep 0.3
+  if ! systemctl is-active --quiet bedside-idle-watch.service; then
+    detail="$(systemctl status bedside-idle-watch.service --no-pager -l 2>&1 | tail -n 12 | tr '\n' ' ')"
+    fail "idle watch not active: ${detail}"
+    return 1
+  fi
+  log "touch idle watch started (${minutes} min / ${secs}s without touch → clock)"
+  return 0
+}
+
+wifi_off() {
+  if [ -x "$WIFI_HELPER" ]; then
+    "$WIFI_HELPER" off || true
+  else
+    rfkill block wifi 2>/dev/null || true
+  fi
+}
+
+bluetooth_off() {
+  # Soft-block first so the radio cannot transmit while services stop.
+  rfkill block bluetooth 2>/dev/null || true
+  if command -v bluetoothctl >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+    timeout 5 bluetoothctl power off >/dev/null 2>&1 || true
+  fi
+  systemctl stop bluetooth.service 2>/dev/null || true
+  systemctl stop hciuart.service 2>/dev/null || true
+  # Stopping a service can race with a late unblock; block again.
+  rfkill block bluetooth 2>/dev/null || true
+}
+
+bluetooth_blocked() {
+  # True when every bluetooth rfkill device is soft- or hard-blocked,
+  # or when no bluetooth rfkill device is registered.
+  found_open=0
+  for dev in "$RFKILL_ROOT"/rfkill*; do
+    [ -e "$dev/type" ] || continue
+    kind="$(cat "$dev/type" 2>/dev/null || true)"
+    [ "$kind" = "bluetooth" ] || continue
+    soft="$(cat "$dev/soft" 2>/dev/null || echo 0)"
+    hard="$(cat "$dev/hard" 2>/dev/null || echo 0)"
+    if [ "$soft" != "1" ] && [ "$hard" != "1" ]; then
+      found_open=1
+    fi
+  done
+  [ "$found_open" -eq 0 ]
+}
+
+radios_off() {
+  wifi_off
+  bluetooth_off
+  if ! bluetooth_blocked; then
+    # One short retry: rfkill state can lag the block command.
+    sleep 0.2
+    bluetooth_off
+  fi
+  if ! bluetooth_blocked; then
+    fail "could not turn Bluetooth off"
+    return 1
+  fi
+  log "Wi-Fi and Bluetooth off"
+  return 0
+}
+
+panel_on() {
+  if [ -x /usr/local/sbin/piwallet-panel-on ]; then
+    /usr/local/sbin/piwallet-panel-on || true
+  fi
+  if [ -x "$PANEL_ON" ]; then
+    "$PANEL_ON" || true
+  fi
+}
+
+wait_for_clock_stop() {
+  i=0
+  while [ "$i" -lt 20 ]; do
+    if ! systemctl is-active --quiet "$CLOCK_UNIT"; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 0.25
+  done
+  systemctl stop "$CLOCK_UNIT" 2>/dev/null || true
+}
+
+stop_wallet_hard() {
+  systemctl stop "$WALLET_UNIT" 2>/dev/null || true
+  i=0
+  while [ "$i" -lt 10 ]; do
+    if ! systemctl is-active --quiet "$WALLET_UNIT"; then
+      systemctl reset-failed "$WALLET_UNIT" 2>/dev/null || true
+      return 0
+    fi
+    i=$((i + 1))
+    systemctl stop "$WALLET_UNIT" 2>/dev/null || true
+    sleep 0.3
+  done
+  log "wallet still active — sending SIGKILL"
+  systemctl kill -s SIGKILL "$WALLET_UNIT" 2>/dev/null || true
+  sleep 0.3
+  systemctl reset-failed "$WALLET_UNIT" 2>/dev/null || true
+}
+
+# Tests source this file with BEDSIDE_MODE_LIB=1 and call the helpers directly.
+if [ "${BEDSIDE_MODE_LIB:-}" = "1" ]; then
+  return 0 2>/dev/null || exit 0
+fi
+
+case "${1:-}" in
+  check)
+    clear_err
+    if ! systemctl cat "$WALLET_UNIT" >/dev/null 2>&1; then
+      fail "unit missing: $WALLET_UNIT (is PiWalletSV Pro installed?)"
+      exit 1
+    fi
+    if [ ! -x "$IDLE_WATCH" ]; then
+      fail "missing $IDLE_WATCH — run install.sh"
+      exit 1
+    fi
+    log "check ok: $WALLET_UNIT present; idle watch installed"
+    echo "ok"
+    ;;
+  wallet)
+    clear_err
+    minutes="$(idle_minutes)"
+    log "switching to wallet (touch idle handback after ${minutes} min)"
+    if ! systemctl cat "$WALLET_UNIT" >/dev/null 2>&1; then
+      fail "unit missing: $WALLET_UNIT — returning to clock"
+      systemctl start "$CLOCK_UNIT" || true
+      exit 1
+    fi
+    if ! radios_off; then
+      systemctl start "$CLOCK_UNIT" || true
+      exit 1
+    fi
+    stop_helpers
+    wait_for_clock_stop
+    panel_on
+    if ! systemctl start "$WALLET_UNIT"; then
+      detail="$(systemctl status "$WALLET_UNIT" --no-pager -l 2>&1 | tail -n 15 | tr '\n' ' ')"
+      fail "failed to start $WALLET_UNIT — returning to clock. ${detail}"
+      systemctl start "$CLOCK_UNIT" || true
+      exit 1
+    fi
+    log "started $WALLET_UNIT"
+    if ! start_idle_watch "$minutes"; then
+      fail "wallet started but idle watch failed — use: sudo bedside-mode clock"
+      exit 1
+    fi
+    ;;
+  clock)
+    log "switching to clock"
+    # keep-self: we may BE bedside-handback / return-job; do not stop ourselves.
+    stop_helpers keep-self
+    stop_wallet_hard
+    if systemctl is-active --quiet "$WALLET_UNIT"; then
+      fail "could not stop $WALLET_UNIT"
+      exit 1
+    fi
+    log "stopped $WALLET_UNIT"
+    sleep 0.5
+    panel_on
+    if ! systemctl start "$CLOCK_UNIT"; then
+      fail "failed to start $CLOCK_UNIT"
+      exit 1
+    fi
+    sleep 0.5
+    if ! systemctl is-active --quiet "$CLOCK_UNIT"; then
+      fail "clock unit not active after start"
+      exit 1
+    fi
+    log "started $CLOCK_UNIT (wallet inactive, clock active)"
+    clear_err
+    ;;
+  *)
+    echo "usage: bedside-mode check|wallet|clock" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,118 @@
+# Bedside clock — Waveshare 3.5″ LCD (F) on Raspberry Pi 3B
+
+display:
+  # Logical landscape UI. The LCD (F) framebuffer is still 320×480 portrait;
+  # rotate 90 (or 270) maps landscape onto the panel.
+  width: 480
+  height: 320
+  # Use pygame fullscreen. Set false for windowed debugging on a desktop.
+  fullscreen: true
+  # 270 / 90 = landscape (pick whichever is upright on your stand). 0/180 = portrait.
+  rotate: 270
+  # fb1 = direct RGB565 to /dev/fb1 (reliable on LCD F + Lite).
+  # kmsdrm = SDL fullscreen; auto = try fb1 then kmsdrm.
+  driver: fb1
+
+# Local timezone is taken from the OS (set with `timedatectl` / raspi-config).
+# Occasional Wi‑Fi is enough for systemd-timesyncd / NTP.
+
+appearance:
+  # Day palette (RGB 0–255)
+  day:
+    background: [8, 12, 18]
+    time: [232, 236, 242]
+    date: [140, 156, 176]
+    accent: [90, 140, 180]
+  # Night palette — warm / low blue for sleep
+  night:
+    background: [6, 4, 2]
+    time: [160, 90, 40]
+    date: [100, 55, 28]
+    accent: [80, 40, 16]
+
+night_mode:
+  enabled: true
+  # 24-hour local times. Night spans across midnight if start > end.
+  start: "22:00"
+  end: "07:00"
+  # Software dim: multiply UI colors (0.0–1.0). Combined with backlight when set.
+  dim_factor: 0.45
+
+backlight:
+  # LCD (F) exposes backlight_gpio with max_brightness=1 (on/off only).
+  # Soft night dim still comes from appearance.night + dim_factor.
+  mode: sysfs
+  sysfs_path: /sys/class/backlight/backlight_gpio/brightness
+  day_level: 100
+  night_level: 100
+  max_value: 1
+
+touch:
+  # Tap the screen to temporarily use day brightness (seconds). 0 disables.
+  peek_seconds: 30
+  # If `bedside-clock --touch-test` shows taps landing in the wrong place,
+  # flip these until the crosshair follows your finger.
+  swap_xy: false
+  invert_x: false
+  invert_y: false
+
+gesture:
+  # Hidden mode switch: hold the corner, release, then tap it `taps` times.
+  enabled: true
+  corner: bottom_right   # top_left | top_right | bottom_left | bottom_right
+  corner_size: 90        # px square, in the landscape layout
+  hold_seconds: 1.5
+  tap_window_seconds: 3.0
+  taps: 3
+  # Countdown before wallet handoff starts.
+  test_screen_seconds: 10
+  # Minutes without touchscreen activity in wallet mode before returning to the clock.
+  wallet_idle_minutes: 2
+  # true = stop clock / start piwallet-touch; false = countdown only.
+  handoff: true
+
+wifi:
+  # Same hold + taps gesture in this corner toggles the Wi‑Fi radio.
+  gesture_enabled: true
+  corner: top_left
+  interface: wlan0
+  # Turn Wi‑Fi back off automatically after this many minutes (0 = stay on).
+  on_minutes: 30
+  # How long the Wi‑Fi status screen (with the Pi's IP) stays up. Tap to close early.
+  status_seconds: 20
+  # Red "Radios On" banner across the top of the clock while Wi‑Fi is on.
+  banner: true
+
+timezone:
+  # Long-press the center of the screen, release → Region → City scroller.
+  gesture_enabled: true
+  hold_seconds: 1.5
+  # Square hot zone centered on the display (logical landscape pixels).
+  center_size: 140
+  # Confirmation screen after a successful change (tap to close early).
+  status_seconds: 4
+
+home_timezone:
+  # Travel: short tap bottom-left shows home time above the clock;
+  # long-press the same corner opens Region → City to set home (OS zone unchanged).
+  enabled: true
+  zone: ""
+  corner: bottom_left
+  corner_size: 90
+  hold_seconds: 1.5
+  show_seconds: 12
+
+fonts:
+  # Leave empty to use bundled DejaVu / pygame default fallbacks.
+  time_font: ""
+  date_font: ""
+  time_size: 118
+  date_size: 28
+  ampm_size: 36
+
+time_format:
+  # 12 or 24
+  hour: 12
+  show_seconds: false
+  # strftime for the date line
+  date: "%A, %B %-d"

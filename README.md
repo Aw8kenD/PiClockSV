@@ -1,89 +1,408 @@
-# PiWalletSV
+# PiClockSV (Raspberry Pi 3B + Waveshare 3.5″)
 
-> **Beta software — read [`DISCLAIMER.md`](DISCLAIMER.md) before use.**
-> No warranty. Non-custodial: your funds are always recoverable from any
-> BIP39-compatible wallet using your seed phrase; PiWalletSV is not required.
-> Report security issues per [`SECURITY.md`](SECURITY.md).
+I found mohrt's awesome BSV wallet and really wanted to give it a try. My only Raspberry Pi 3B was already being used as a bedside clock that I use when travelling. I didn't really want a permanently air-gapped Pi, because I also use it for occasional home automation tasks like keeping my inkjet printer nozzles from clogging. This version allows Wi‑Fi to be turned on with a touchscreen gesture for times when you wish to interface with your Pi, and still use it as a BSV wallet. See the [notes on crypto security changes](#airgap-status-after-the-clock-is-installed) when using this version.
 
-Air-gapped **Bitcoin SV** wallet built on a **Raspberry Pi**, a **TFT bonnet** (joystick + buttons), and an **ArduCam OV5647** camera. Signing is performed entirely offline; a companion web app on your phone or laptop handles all on-chain work.
+Fullscreen Python clock for a nightstand Pi: large time and date, warm dim night mode, starts on boot. Occasional Wi‑Fi is enough for NTP.
 
-User-facing site: **[piwalletsv.com](https://piwalletsv.com/)** · Live wallet: **[app.piwalletsv.com](https://app.piwalletsv.com/)**
+Target stack: **Raspberry Pi 3B + Waveshare 3.5″ LCD (F) + Raspberry Pi OS Lite (Trixie/Bookworm)**. No desktop — pygame renders off-screen and the app writes frames to the panel framebuffer (`/dev/fb1`).
 
-The wire format, QR transport, derivation rules, and SPV requirements are documented as an open spec in [`docs/protocol/`](docs/protocol/README.md) so any project can build a compatible companion (or a compatible signer) against PiWalletSV. Canonical test vectors live in [`tests/fixtures/`](tests/fixtures/).
+![Day clock](docs/screenshots/clock-day.png)
 
-## Offline core (dev / air-gapped signer)
+## What you get
 
-Python 3.11+ (Python 3.14 is not yet supported by all transitive wheels; use 3.13 on macOS).
+- **480×320** fullscreen UI (landscape) for the Waveshare 3.5″ panel
+- **12- or 24-hour** time, weekday + date
+- **Night mode** (default 22:00–07:00): warmer colors, software dim, optional backlight drop
+- **Tap to peek**: brief day brightness when you touch the panel
+- **`display.rotate`** (`90`/`270` landscape, `0`/`180` portrait) for your stand
+- **Hidden gestures**: bottom-right wallet handoff; top-left Wi‑Fi; center long-press sets local timezone; bottom-left short tap shows home time (long-press sets home)
+- **systemd** unit on `multi-user.target` (Lite)
+
+## Using the clock
+
+The panel is a nightstand clock first. Everyday actions are a tap or a hidden gesture so a bump in the dark does not change anything.
+
+### Day, night, and peek
+
+By day the clock uses the cool day palette. Between `night_mode.start` and `night_mode.end` it switches to the warm night palette and software-dims.
+
+![Night clock](docs/screenshots/clock-night.png)
+
+Tap anywhere on the clock face to **peek**: the UI brightens for `touch.peek_seconds` (default 30), then returns to night mode.
+
+### Hidden touch zones
+
+These boxes are **not** drawn on the real clock. They show where to touch, as you look at the landscape panel:
+
+![Hidden touch zones](docs/screenshots/gesture-map.png)
+
+| Zone | Gesture | What it does |
+| --- | --- | --- |
+| Top-left | Hold ~1.5 s, release, tap 3 times | Toggle Wi‑Fi |
+| Bottom-right | Hold ~1.5 s, release, tap 3 times | Open wallet countdown |
+| Center | Long-press ~1.5 s, then release | Set the **local** timezone |
+| Bottom-left | Short tap | Show / hide **home** time |
+| Bottom-left | Long-press ~1.5 s, then release | Set the **home** timezone |
+
+A small ring fills while you hold. Lift early or drag out of the zone to cancel.
+
+### Wi‑Fi
+
+Hold + 3 taps in the **top-left** corner toggles the radio.
+
+When Wi‑Fi turns on, a status screen shows the Pi hostname and IP so you can SSH in:
+
+![Wi-Fi status](docs/screenshots/wifi-status.png)
+
+Tap anywhere to close that screen. The clock then shows a red **Radios On** banner until Wi‑Fi turns itself off (`wifi.on_minutes`, default 30; `0` = stay on). NTP syncs while the radio is up. Repeat the gesture to turn Wi‑Fi off immediately.
+
+### Local timezone
+
+Long-press the **center**, release, then pick **Region → City**:
+
+![Timezone regions](docs/screenshots/timezone-regions.png)
+
+![Timezone cities](docs/screenshots/timezone-cities.png)
+
+That sets the OS timezone. The clock and night mode follow at once. **Cancel** / **Back** are in the footer. This changes where you are now — useful when travelling.
+
+### Home timezone (travel)
+
+Leave the OS zone as local time at your destination. Keep **home** as a second clock:
+
+- **Short tap** bottom-left → home time appears above the main clock and below the Radios On banner. Tap again to hide, or wait `home_timezone.show_seconds` (default 12).
+
+![Home time and Radios On](docs/screenshots/clock-home-radios.png)
+
+- **Long-press** bottom-left → the same Region / City picker, titled **Home timezone**. That stores home only; the OS timezone stays put.
+
+![Home timezone picker](docs/screenshots/home-timezone-regions.png)
+
+If home is not set yet, a short tap shows `Long-press corner to set home`.
+
+### Wallet handoff
+
+Needs PiWalletSV Pro installed from the **original source repo** (see [Install PiWalletSV](#3-install-piwalletsv-clock--wallet)), with `piwallet-touch.service` present and **disabled on boot** (`install.sh` does that if the unit exists). Sealed PiWalletSV SD images cannot be used for this dual-mode setup.
+
+Hold + 3 taps in the **bottom-right** corner. The clock shows a 10-second countdown, then stops, turns **Wi‑Fi and Bluetooth** off, and starts the wallet:
+
+![Wallet countdown](docs/screenshots/wallet-countdown.png)
+
+After `gesture.wallet_idle_minutes` with no touch, the wallet stops and the clock returns. Bluetooth stays off when the clock comes back. PiWalletSV’s own sleep timeout can fight that — turn it off in the wallet settings if the PIN screen comes back too soon.
+
+In the wallet, **Settings → Maintenance → Airgap status** will usually show **Wi‑Fi** and **Bluetooth** as **Active** on this clock+wallet card. That is expected; see [Airgap status after the clock is installed](#airgap-status-after-the-clock-is-installed).
+
+## Hardware
+
+| Piece | Notes |
+| --- | --- |
+| Raspberry Pi 3B | OS Lite 64-bit (Trixie recommended) |
+| Waveshare 3.5″ LCD **(F)** | ST7796S + GT911 capacitive touch |
+| ArduCam OV5647 | Needed only if you install PiWalletSV for QR signing |
+| Power | Official 5V / 2.5A supply |
+
+### 1. Confirm the panel before installing the clock
+
+A fresh Raspberry Pi OS Lite card usually leaves the Waveshare 3.5″ LCD **(F)** black. `/dev/dri/card0` on its own is the Pi GPU, not this panel. Bring the LCD (F) up with the same `mipi-dbi-spi` / `goodix` path PiWalletSV Pro uses, then check the devices. Wi‑Fi needs to be on for the firmware download. Git is not required for these panel steps.
+
+Do **not** use old `LCD35-show` scripts, or `waveshare35a` / `waveshare35b-v2` / `waveshare35f` overlays, unless Waveshare’s LCD F guide says so. Leave `dtoverlay=vc4-kms-v3d` in place.
+
+The entire install process can take up to one hour.
+
+SSH into the Pi and run:
 
 ```bash
-python3.13 -m venv .venv
+sudo raspi-config nonint do_spi 0
+sudo raspi-config nonint do_i2c 0
+sudo apt update
+sudo apt install -y curl
+sudo install -d -m 0755 /lib/firmware
+sudo curl -fsSL -o /lib/firmware/st7796s.bin \
+  https://raw.githubusercontent.com/mohrt/PiWalletSV/main/deploy/firmware/st7796s.bin
+```
+
+Append the LCD (F) lines to `/boot/firmware/config.txt` if they are not already there. The `compatible` line must contain the two characters backslash and zero (`\0`):
+
+```bash
+CFG=/boot/firmware/config.txt
+for line in \
+  'dtparam=spi=on' \
+  'dtparam=i2c_arm=on' \
+  'dtoverlay=mipi-dbi-spi,speed=48000000' \
+  'dtparam=compatible=st7796s\0panel-mipi-dbi-spi' \
+  'dtparam=width=320,height=480,width-mm=49,height-mm=79' \
+  'dtparam=reset-gpio=27,dc-gpio=22,backlight-gpio=18' \
+  'dtoverlay=goodix,addr=0x5d'
+do
+  grep -qxF "$line" "$CFG" || echo "$line" | sudo tee -a "$CFG"
+done
+
+echo panel-mipi-dbi | sudo tee /etc/modules-load.d/bedside-panel.conf
+sudo modprobe panel-mipi-dbi
+sudo reboot
+```
+
+After reboot, light the backlight and check the panel:
+
+```bash
+sudo modprobe panel-mipi-dbi
+for b in /sys/class/backlight/*; do
+  [ -e "$b/brightness" ] || continue
+  echo 0 | sudo tee "$b/bl_power" >/dev/null
+  cat "$b/max_brightness" | sudo tee "$b/brightness" >/dev/null
+done
+
+hostnamectl
+ls -l /dev/dri /dev/fb* 2>/dev/null
+ls /sys/class/backlight 2>/dev/null
+grep -H . /sys/class/graphics/fb*/name
+grep -i goodix /proc/bus/input/devices
+```
+
+Success looks like this: the LCD is lit, a framebuffer name is `panel-mipi-dbi`, a backlight directory is listed under `/sys/class/backlight`, and Goodix touch appears in `/proc/bus/input/devices`. `/dev/dri/card0` can still be present. `libinput` may still be missing until the clock install adds `libinput-tools`. If the panel stays black, confirm `/lib/firmware/st7796s.bin` exists and that `grep compatible /boot/firmware/config.txt` shows `\0` in the `compatible=` line.
+
+Set timezone (clock uses the OS local time):
+
+```bash
+sudo timedatectl set-timezone America/Los_Angeles   # your zone
+sudo timedatectl set-ntp true
+```
+
+### 2. Install the clock
+
+Raspberry Pi OS Lite does not always include Git. Install it before cloning from GitHub. Wi‑Fi needs to be on for this step:
+
+```bash
+sudo apt update
+sudo apt install -y git
+git --version
+```
+
+The repo is **PiClockSV**: [https://github.com/Aw8kenD/PiClockSV](https://github.com/Aw8kenD/PiClockSV)
+
+```bash
+cd ~
+git clone https://github.com/Aw8kenD/PiClockSV.git bedside-clock
+cd bedside-clock
+sudo ./scripts/install.sh
+# Log out/in or reboot so video/input groups apply
+sudo reboot
+```
+
+After reboot:
+
+```bash
+sudo systemctl start bedside-clock
+sudo systemctl status bedside-clock
+journalctl -u bedside-clock -f
+```
+
+Manual smoke test (over SSH; stop the service first so only one app drives the panel):
+
+```bash
+sudo systemctl stop bedside-clock
+sudo -u "$USER" env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+  BEDSIDE_CLOCK_CONFIG=/opt/bedside-clock/config.yaml \
+  /opt/bedside-clock/.venv/bin/bedside-clock -v
+# Ctrl+C, then: sudo systemctl start bedside-clock
+```
+
+(`disable-screensaver.sh` is only for desktop images — skip it on Lite.)
+
+### 3. Install PiWalletSV (clock + wallet)
+
+Wallet handoff needs **PiWalletSV Pro** on the same SD card as the clock. Install it from the **original PiWalletSV repository**, not from a ready-made wallet image.
+
+**Use the original repo:** [https://github.com/mohrt/PiWalletSV](https://github.com/mohrt/PiWalletSV)
+
+**Do not flash the PiWalletSV SD images** (the `.img.xz` files on [GitHub Releases](https://github.com/mohrt/PiWalletSV/releases), including the `pro-pi3` image). Those images wipe the card, boot straight into the wallet, and turn SSH / radios off. That replaces this clock install. Dual-mode needs a normal Raspberry Pi OS Lite card, then the clock, then PiWalletSV from source.
+
+#### If this Pi is already a wallet-only setup
+
+A wallet-only card (sealed image or a Pi that boots only PiWalletSV) **cannot** be converted in place without losing the card contents.
+
+1. **Back up every wallet** before you change anything:
+   - Write down each wallet’s **mnemonic** (12 or 24 words).
+   - Also make a USB backup if you can: wallet **Settings → Maintenance → USB backup → Backup to USB**.
+   - Keep the vault **PIN**. USB restore and a copied `vault.bin` both need that PIN.
+   - Optional fallback: copy `~/.piwallet/vault.bin` off the card while the Pi is shut down. The file is encrypted; you still need the same PIN.
+2. Flash a fresh **Raspberry Pi OS Lite 64-bit** card (not a PiWalletSV image).
+3. Bring the panel up, install **this clock**, then install PiWalletSV from the original repo (below).
+4. **Restore every wallet** after both installs: create/unlock the vault, then **Restore** each mnemonic, or restore the USB backup / `vault.bin` with the same PIN.
+
+Do not skip the backup. Reflashing or starting over from a wallet-only card without mnemonics or a USB/`vault.bin` backup means those wallets cannot be recovered from the Pi.
+
+#### Install from the original repo
+
+The clock should already be installed and the panel working. SSH in with Wi‑Fi on. If `git` is not installed yet, install it first (`sudo apt update && sudo apt install -y git`), then:
+
+```bash
+cd ~
+git clone https://github.com/mohrt/PiWalletSV.git
+cd PiWalletSV
+sudo bash deploy/provision-pi.sh --product pro --src "$(pwd)" \
+  --keep-ssh --keep-radios
+# Do not reboot, despite the terminal screen telling you to do so
+```
+
+`--product pro` is the Pi 3 + LCD (F) build. `--keep-ssh` and `--keep-radios` are required here: the sealed-image defaults would disable SSH and Wi‑Fi, which the clock needs for updates and NTP.
+
+Then put the clock back in charge of boot (wallet stays installed, but does not start until the handoff gesture):
+
+```bash
+cd ~/bedside-clock
+sudo ./scripts/install.sh
+sudo systemctl disable piwallet-touch.service
+sudo systemctl enable bedside-clock.service
+sudo reboot
+```
+
+After reboot the clock should come up. Confirm:
+
+```bash
+systemctl is-enabled bedside-clock piwallet-touch
+systemctl is-active bedside-clock
+```
+
+`bedside-clock` should be `enabled` / `active`. `piwallet-touch` should be `disabled` (inactive until you use the bottom-right gesture).
+
+First wallet open will ask you to accept the disclaimer and set or enter the vault PIN, then restore or create wallets as above.
+
+#### Airgap status after the clock is installed
+
+On a wallet-only PiWalletSV image, **Settings → Maintenance → Airgap status** is meant to show **Air-gapped**, with Wi‑Fi, Bluetooth, and Network **Disabled**. That screen checks for a sealed appliance: radio drivers unloaded, boot overlays such as `dtoverlay=disable-wifi` / `disable-bt`, radio services stopped, and no wireless interfaces.
+
+After this clock is installed, the same screen will usually **not** look like that. Expect **Wi‑Fi** and **Bluetooth** to read **Active** (and often a BREACH / `!!` header). That is normal for clock+wallet dual-mode:
+
+- The clock needs the radios present so the top-left gesture can turn Wi‑Fi on for SSH and NTP.
+- Install uses `--keep-radios`, so the sealed-image radio disable never runs.
+- Wallet handoff soft-blocks **Wi‑Fi and Bluetooth** and stops the Bluetooth services. It does not unload radio drivers or add the sealed-image boot overlays and module blacklists.
+- Making Airgap status all-green would mean permanently disabling radios in boot config, which would break the clock’s Wi‑Fi gesture until you edit the file and reboot.
+
+Handoff already turns both radios off before the wallet starts. The top-left gesture (or `sudo bedside-wifi off`) also turns Wi‑Fi off while the clock is showing.
+
+PiWalletSV is a separate project. Read its disclaimer and docs in that repo before putting funds on the device. Dual-mode is not the sealed air-gapped image: the clock can turn Wi‑Fi on, so treat this SD card as less locked-down than a wallet-only PiWalletSV install.
+
+## Configure
+
+Edit `/opt/bedside-clock/config.yaml` (or `config.yaml` in the repo for local runs), then restart the service.
+
+Useful knobs:
+
+| Key | Purpose |
+| --- | --- |
+| `display.rotate` | `90`/`270` landscape on LCD (F); `0`/`180` portrait; touch remapped |
+| `night_mode.start` / `end` | Local times for dim mode (may span midnight) |
+| `night_mode.dim_factor` | Extra software dim at night (`0.0`–`1.0`) |
+| `backlight.mode` | `waveshare`, `sysfs`, or `none` |
+| `backlight.day_level` / `night_level` | Panel brightness when a backlight path exists |
+| `time_format.hour` | `12` or `24` |
+| `touch.peek_seconds` | Tap brightens for N seconds (`0` = off) |
+| `touch.swap_xy` / `invert_x` / `invert_y` | Fix touch axes if `--touch-test` shows taps landing wrong |
+| `gesture.*` | Hot corner, hold time, tap count, countdown, idle return, `handoff` |
+| `wifi.*` | Wi‑Fi gesture corner, auto-off minutes, status-screen time, `banner` |
+| `timezone.*` | Center long-press → Region / City scroller (`hold_seconds`, `center_size`) |
+| `home_timezone.*` | Bottom-left short tap shows home time; long-press sets home zone |
+
+LCD (F)’s framebuffer is native **320×480 portrait**. The clock draws a **480×320 landscape** UI and rotates it onto the panel (`rotate: 270` by default). If landscape looks upside-down on your stand, use `90`. For portrait, set `width: 320`, `height: 480`, and `rotate: 0` (or `180`).
+
+```yaml
+display:
+  width: 480
+  height: 320
+  rotate: 270    # or 90
+```
+
+Then `sudo systemctl restart bedside-clock`.
+
+### Touch test
+
+If a gesture never arms, check that touches land where your finger is:
+
+```bash
+sudo systemctl stop bedside-clock
+sudo -u "$USER" env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+  BEDSIDE_CLOCK_CONFIG=/opt/bedside-clock/config.yaml \
+  /opt/bedside-clock/.venv/bin/bedside-clock --touch-test -v
+```
+
+A crosshair follows each touch and the hot zones are outlined. If the crosshair is mirrored or on the wrong axis, toggle `touch.invert_x`, `touch.invert_y` or `touch.swap_xy` in `/opt/bedside-clock/config.yaml` and try again. Ctrl+C to exit, then `sudo systemctl start bedside-clock`.
+
+### Helpers
+
+`install.sh` installs root-owned helpers and a narrow sudoers rule (`/etc/sudoers.d/bedside-clock`):
+
+| Helper | Use |
+| --- | --- |
+| `sudo bedside-wifi on\|off` | Wi‑Fi radio |
+| `sudo bedside-mode wallet\|clock` | Switch apps by hand; `wallet` turns Wi‑Fi and Bluetooth off |
+| `sudo bedside-timezone get\|set Area/City` | OS timezone |
+
+Turn Wi‑Fi off with the gesture, `sudo bedside-wifi off`, or `sudo rfkill block wifi` — **not** `dtoverlay=disable-wifi` in `config.txt`, which removes the radio until you edit the file and reboot. Wallet handoff also blocks Bluetooth and leaves it off when the clock returns. To use Bluetooth again: `sudo rfkill unblock bluetooth` and `sudo systemctl start bluetooth`. To remove the Bluetooth hardware until the next boot-config edit, add `dtoverlay=disable-bt` to `/boot/firmware/config.txt`.
+
+If backlight does not dim, find a writable brightness node and point config at it:
+
+```bash
+ls /sys/class/backlight/*/brightness
+```
+
+```yaml
+backlight:
+  mode: sysfs
+  sysfs_path: /sys/class/backlight/soc:backlight/brightness
+  max_value: 100
+  day_level: 100
+  night_level: 15
+```
+
+Set `gesture.handoff: false` to keep the wallet countdown only (no app switch). Disable timezone or home gestures with `timezone.gesture_enabled: false` or `home_timezone.enabled: false`.
+
+## Run manually (debug)
+
+```bash
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
-pytest
+pip install -r requirements.txt
+python run_clock.py --windowed -v
 ```
 
-- **CLI:** `piwallet --help` — vault, sign, decode, multipart QR (`piwallet qr join`, `piwallet qr scan-camera` on Pi), USB backup (`piwallet backup export|import`).
-- **Pi bring-up:** `./scripts/sync-to-pi.sh user@host --bootstrap` or `bash scripts/bootstrap-pi-dev.sh` on the Pi. Smoke tests: `./scripts/run_display_demo.sh`, `./scripts/run_bonnet.sh`. See [docs/build.md](docs/build.md).
+Quit with `Esc` or `q`.
 
-## Companion web app
-
-Vanilla TypeScript + Vite, in [`companion/`](companion/). The shared `PW1` multipart-QR module is byte-for-byte compatible with `piwallet.qr` on the Pi.
+Headless smoke (no panel):
 
 ```bash
-cd companion
-npm install
-npm run dev          # https://localhost:5173/  +  https://<lan-ip>:5173/
-npm test             # vitest: round-trip vs tests/fixtures/proposal_01.cbor
-npm run build        # tsc --noEmit + vite build to companion/dist
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python run_clock.py --windowed
 ```
 
-Routes:
+## Layout on disk
 
-- **`/#/wallets`** — paired-wallet list (IndexedDB). Rename, copy xpub, remove. Default landing surface; the Pi side is unaffected by removals.
-- **`/#/wallets/<id>`** — wallet detail with **Balance**, **Send**, **Receive**, and **Recent addresses** sections. Balance does a gap-limit-20 UTXO scan via [WhatsOnChain](https://api.whatsonchain.com/v1/bsv/main) across `m/0/i` and `m/1/i`. Send runs greedy coin selection, fetches per-input TSC Merkle proofs + block headers, builds a BSV BEEF via `@bsv/sdk`, and emits an `unsigned_proposal` animated as PW1 frames. Receive derives `m/0/<index>` children, addresses computed via `@scure/bip32` + `@noble/hashes` and cross-checked against `piwallet.core.derivation` byte-for-byte.
-- **`/#/scan`** — `getUserMedia` + `jsqr` + `MultipartAssembler` reassembles a PW1 stream. Recognises real envelopes (`xpub_export`, `unsigned_proposal`, `signed_tx`) and renders the right action card. `signed_tx` POSTs raw hex to WhatsOnChain `/tx/raw`, surfaces the returned txid + a `whatsonchain.com/tx/<txid>` link, and warns if the broadcaster echoes a different txid than the Pi signed.
-- **`/#/loop`** *(dev only)* — round-trips every envelope kind (build → CBOR + gzip → PW1 split → reassemble → gunzip + CBOR decode) on page load. Tree-shaken out of production builds.
-
-Cross-domain links (footer, "Why is this safe?", terms-modal pointers) are driven by `VITE_DOCS_BASE_URL` at build time so dev mirrors stay self-contained. See [`companion/.env`](companion/.env) and [`companion/src/lib/config.ts`](companion/src/lib/config.ts).
-
-### Pi-side pairing demo
-
-Until the bonnet display (Phase 2) drives QR rendering directly, you can pipe the envelope through `qrencode` and scan the terminal from the phone:
-
-```bash
-sudo apt install qrencode
-piwallet xpub-export --wallet-id <id> -o /tmp/xpub.bin
-piwallet qr split --chunk-chars 48 /tmp/xpub.bin |
-    while IFS= read -r line; do
-        clear
-        qrencode -t UTF8 -- "$line"
-        sleep 0.4
-    done
+```
+bedside_clock/     # pygame UI, fb1 output, touch reader, gestures, backlight
+config.yaml        # Defaults for 480×320 Waveshare LCD (F)
+docs/screenshots/  # UI captures used in this README
+run_clock.py       # Entry point
+systemd/           # bedside-panel-on + bedside-clock services
+scripts/           # install, panel-on, wifi/mode/timezone helpers
+tests/             # Night mode, rotation, gesture, touch scaling
+3dPrints/          # Optional stand models and slicer preview
 ```
 
-Then on the phone, open `https://<pi-or-laptop-lan-ip>:5173/#/scan`, hit **Start camera**, and point it at the Pi terminal. When the assembler completes, the **Save as paired wallet** card appears; the wallet shows up under `/#/wallets`. The reverse direction (laptop/phone PW1 → Pi camera) already works via `piwallet qr scan-camera`.
+## Notes
 
-`piwallet decode /tmp/xpub.bin` prints the same human-readable summary the web app shows for sanity checks.
+- Designed for **OS Lite** with no desktop: the app writes frames straight to the panel framebuffer (`/dev/fb1`) and reads touch from `/dev/input`. Services run on `multi-user.target`.
+- `install.sh` runs the service as the user who invoked `sudo`; override with `SERVICE_USER=youruser`.
+- Screenshots are the 480×320 landscape UI as drawn on the panel.
 
-### iPhone / phone scanning
+## Optional 3D-printed stand
 
-`getUserMedia` is only exposed over a secure origin, so `npm run dev` serves HTTPS by default with a throwaway self-signed cert (via `@vitejs/plugin-basic-ssl`).
+A stand for the Pi and Waveshare panel is optional. The clock runs without it. Print files are in [`3dPrints/`](3dPrints/):
 
-1. Connect your phone to the same Wi-Fi.
-2. Open the **Network** URL Vite logs (e.g. `https://192.168.x.y:5173/`).
-3. iOS Safari → "This Connection Is Not Private" → **Show Details** → **visit this website** → **Visit Website**. After that the Scan tab can request the camera.
-4. To skip the warning entirely, generate a real-looking cert with [`mkcert`](https://github.com/FiloSottile/mkcert), install its root CA on the phone, and wire the cert files into `vite.config.ts` (`server.https = { key, cert }`).
+| File | Use |
+| --- | --- |
+| [`PiClockSV_Stand.3mf`](3dPrints/PiClockSV_Stand.3mf) | Slicer project |
+| [`PiClockSV.stl`](3dPrints/PiClockSV.stl) | STL mesh |
+| [`PiClockSV_Stand.obj`](3dPrints/PiClockSV_Stand.obj) | OBJ mesh |
 
-Set `PIWALLET_HTTP=1 npm run dev` to disable HTTPS for plain localhost work.
+![PiClockSV stand in the slicer](3dPrints/PiClockSV_Stand.PNG)
 
-## Protocol spec & compatibility
-
-PiWalletSV is designed so that anyone can build a compatible companion or signer against it. The full wire-format spec is in [`docs/protocol/`](docs/protocol/README.md):
-
-- [`derivation.md`](docs/protocol/derivation.md) — BIP39/32/44 layout, P2PKH address encoding, wallet fingerprint.
-- [`envelopes.md`](docs/protocol/envelopes.md) — CBOR + gzip shapes for `xpub_export`, `unsigned_proposal`, `signed_tx`.
-- [`qr-transport.md`](docs/protocol/qr-transport.md) — the `PW1` multipart QR framing.
-- [`spv.md`](docs/protocol/spv.md) — what a v1 signer verifies before producing signatures (BEEF + Merkle path + header anchors + change re-derivation + value conservation).
-- [`conformance.md`](docs/protocol/conformance.md) — canonical test vectors in [`tests/fixtures/`](tests/fixtures/) you can diff your implementation against.
-
-The reference Python signer in `piwallet/` and the reference TypeScript companion in `companion/` both validate themselves against these fixtures on every test run, so they cannot silently drift from the spec.
+The green pieces in that preview are print supports, not part of the finished stand.

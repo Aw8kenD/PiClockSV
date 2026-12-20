@@ -1,81 +1,11 @@
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-dist/
-*.egg-info/
-*.egg
-.eggs/
-
 .venv/
 venv/
-env/
-.python-version
-
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
 .pytest_cache/
-.coverage
-htmlcov/
-.tox/
-coverage.xml
-*.cover
-.ruff_cache/
-.mypy_cache/
-
-.vscode/
-.idea/
-*.swp
-*~
 .DS_Store
-
-vault.bin
-vault.bin.bak
-*.vault
-.piwallet/
-# Kept for transitional protection: a developer with an existing
-# ~/.piwallet-dev/ that gets auto-migrated by the bonnet on first
-# boot. Drop after a release or two once nobody has the old layout.
-.piwallet-dev/
-.piwallet/
-
-enclosure/
-*.f3d
-*.f3z
-*.step
-*.stp
-*.stl
-*.gcode
-*.3mf
-
-local_*.cbor
-scratch/
-drafts/
-.tmp-video/
-
-# Agent debug-session logs (may hold store order data)
-.cursor/debug-*.log
-
-# Captured SD images (local alpha/beta builds — publish via GitHub Releases)
-images/
-*.img
-*.img.gz
-*.img.xz
-*.shrunk.img.gz
-
-companion/node_modules/
-companion/dist/
-node_modules/
-
-# Private commerce stack (Lambda + catalog + operator runbooks). It lives in
-# the private piwalletsv-store repo; never commit a copy here.
-/store/
-
-# Store API tests (they live in piwalletsv-store)
-tests/test_store_api.py
-tests/test_store_tracking.py
-tests/test_store_amounts.py
-tests/test_stripe_session.py
-
-site/
-_site/
+*.log
+.env
