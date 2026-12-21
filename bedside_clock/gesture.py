@@ -93,6 +93,7 @@ class CornerPress(ZonePress):
         size: int = 90,
         hold_seconds: float = 1.5,
     ) -> None:
+        self.corner = corner
         super().__init__(corner_rect(corner, size, width, height), hold_seconds=hold_seconds)
 
 

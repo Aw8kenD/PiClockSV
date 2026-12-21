@@ -52,6 +52,9 @@ class NightModeTests(unittest.TestCase):
         self.assertEqual(cfg["display"]["rotate"], 270)
         self.assertEqual(cfg["gesture"]["taps"], 3)
         self.assertTrue(cfg["night_mode"]["enabled"])
+        self.assertTrue(cfg["shutdown"]["gesture_enabled"])
+        self.assertEqual(cfg["shutdown"]["corner"], "top_right")
+        self.assertEqual(cfg["shutdown"]["countdown_seconds"], 10)
 
 
 class RotateTests(unittest.TestCase):

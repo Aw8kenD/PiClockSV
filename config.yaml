@@ -92,6 +92,13 @@ timezone:
   # Confirmation screen after a successful change (tap to close early).
   status_seconds: 4
 
+shutdown:
+  # Same hold + release + taps gesture as the wallet. Then a countdown.
+  # Tap during the countdown to cancel. When it finishes, the Pi powers off.
+  gesture_enabled: true
+  corner: top_right
+  countdown_seconds: 10
+
 home_timezone:
   # Travel: short tap bottom-left shows home time above the clock;
   # long-press the same corner opens Region → City to set home (OS zone unchanged).

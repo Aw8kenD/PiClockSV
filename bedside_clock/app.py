@@ -20,6 +20,7 @@ from bedside_clock.config import is_night, load_config, map_touch, normalize_rot
 from bedside_clock.fb1 import blit_to_fb, find_panel_fb
 from bedside_clock.gesture import CenterLongPress, CornerGesture, CornerPress, GestureConfig
 from bedside_clock.handoff import last_error, switch_to_wallet
+from bedside_clock.poweroff import request_poweroff
 from bedside_clock.home_zone import home_label, home_now, load_home_zone, save_home_zone
 from bedside_clock.timezone import TimezoneControl, display_zone, split_zone
 from bedside_clock.touch_linux import TouchReader
@@ -188,6 +189,28 @@ class BedsideClock:
                     hold_seconds=float(home_cfg.get("hold_seconds", 1.5)),
                 )
 
+        shutdown_cfg = config.get("shutdown") or {}
+        self.shutdown_seconds = float(shutdown_cfg.get("countdown_seconds", 10))
+        self.shutdown_until = 0.0
+        self.shutdown_error = ""
+        self.shutdown_error_until = 0.0
+        if bool(shutdown_cfg.get("gesture_enabled", True)):
+            shutdown_gesture = GestureConfig.from_dict(
+                {**gesture_cfg, "corner": shutdown_cfg.get("corner", "top_right")}
+            )
+            taken = {gesture.cfg.corner for gesture in self.gestures.values()}
+            if self.home_gesture is not None:
+                taken.add(self.home_gesture.corner)
+            if shutdown_gesture.corner in taken:
+                log.warning(
+                    "shutdown.corner %s conflicts with another gesture; shutdown disabled",
+                    shutdown_gesture.corner,
+                )
+            else:
+                self.gestures["shutdown"] = CornerGesture(
+                    shutdown_gesture, self.width, self.height
+                )
+
         self._was_night: bool | None = None
         self._peeking = False
         self._last_frame_key: tuple | None = None
@@ -312,6 +335,11 @@ class BedsideClock:
         if self.mode == "wifi" and kind == "down":
             self.mode = "clock"
             return
+        if self.mode == "shutdown" and kind == "down":
+            log.info("Shutdown countdown cancelled")
+            self.mode = "clock"
+            self.shutdown_until = 0.0
+            return
         if self.mode == "timezone":
             self._on_timezone_touch(kind, x, y, t)
             return
@@ -352,6 +380,11 @@ class BedsideClock:
             self.handoff_error = ""
         elif name == "wifi":
             self._toggle_wifi(t)
+        elif name == "shutdown":
+            log.info("Shutdown gesture recognised — starting countdown")
+            self.mode = "shutdown"
+            self.shutdown_until = t + self.shutdown_seconds
+            self.shutdown_error = ""
 
     def _start_wallet_handoff(self, t: float) -> bool:
         """Launch wallet handoff. True means the run loop should exit."""
@@ -370,6 +403,18 @@ class BedsideClock:
         self.mode = "handoff_error"
         self.handoff_error_until = t + 12.0
         return False
+
+    def _start_shutdown(self, t: float) -> None:
+        log.info("Starting shutdown")
+        ok, err = request_poweroff()
+        if ok:
+            self.mode = "shutdown_wait"
+            self._draw_shutdown_wait()
+            return
+        log.warning("Shutdown blocked: %s", err)
+        self.shutdown_error = err or "shutdown failed"
+        self.mode = "shutdown_error"
+        self.shutdown_error_until = t + 12.0
 
     def _toggle_wifi(self, t: float) -> None:
         turn_on = not self.wifi.is_on()
@@ -755,6 +800,41 @@ class BedsideClock:
         self.canvas.blit(count, count.get_rect(center=(cx, int(self.height * 0.78))))
         self._present()
 
+    def _draw_shutdown(self, t: float) -> None:
+        remaining = max(0, math.ceil(self.shutdown_until - t))
+        self.canvas.fill((40, 12, 12))
+        cx = self.width // 2
+        title = self.date_font.render("Shutting down", True, (245, 230, 230))
+        line = self.small_font.render(
+            "The Pi will power off.", True, (210, 160, 160)
+        )
+        foot = self.small_font.render("Tap to cancel", True, (190, 140, 140))
+        count = self.time_font.render(str(remaining), True, (240, 170, 170))
+        self.canvas.blit(title, title.get_rect(center=(cx, int(self.height * 0.16))))
+        self.canvas.blit(line, line.get_rect(center=(cx, int(self.height * 0.34))))
+        self.canvas.blit(foot, foot.get_rect(center=(cx, int(self.height * 0.48))))
+        self.canvas.blit(count, count.get_rect(center=(cx, int(self.height * 0.74))))
+        self._present()
+
+    def _draw_shutdown_wait(self) -> None:
+        self.canvas.fill((40, 12, 12))
+        cx = self.width // 2
+        title = self.date_font.render("Powering off…", True, (245, 230, 230))
+        self.canvas.blit(title, title.get_rect(center=(cx, int(self.height * 0.48))))
+        self._present()
+
+    def _draw_shutdown_error(self, t: float) -> None:
+        remaining = max(0, math.ceil(self.shutdown_error_until - t))
+        self.canvas.fill((48, 12, 12))
+        cx = self.width // 2
+        title = self.date_font.render("Shutdown failed", True, (245, 220, 220))
+        body = self.small_font.render(self.shutdown_error[:42], True, (220, 170, 170))
+        foot = self.small_font.render(f"Back to clock · {remaining}", True, (160, 120, 120))
+        self.canvas.blit(title, title.get_rect(center=(cx, int(self.height * 0.32))))
+        self.canvas.blit(body, body.get_rect(center=(cx, int(self.height * 0.50))))
+        self.canvas.blit(foot, foot.get_rect(center=(cx, int(self.height * 0.72))))
+        self._present()
+
     def _draw_handoff_wait(self) -> None:
         self.canvas.fill((10, 32, 40))
         cx = self.width // 2
@@ -823,7 +903,7 @@ class BedsideClock:
             x0, y0, x1, y1 = self.home_gesture.rect
             pygame.draw.rect(self.canvas, (140, 180, 120), (x0, y0, x1 - x0, y1 - y0), 2)
         hint = self.small_font.render(
-            "BR wallet · TL Wi‑Fi · BL home · Center TZ", True, (180, 190, 200)
+            "BR wallet · TL Wi‑Fi · TR off · BL home · Center TZ", True, (180, 190, 200)
         )
         self.canvas.blit(hint, hint.get_rect(center=(self.width // 2, 24)))
         if self.last_touch is not None:
@@ -840,6 +920,16 @@ class BedsideClock:
     def _frame_key(self, now: datetime, t: float) -> tuple:
         if self.mode == "test":
             return ("test", math.ceil(self.test_until - t))
+        if self.mode == "shutdown":
+            return ("shutdown", math.ceil(self.shutdown_until - t))
+        if self.mode == "shutdown_wait":
+            return ("shutdown_wait",)
+        if self.mode == "shutdown_error":
+            return (
+                "shutdown_error",
+                math.ceil(self.shutdown_error_until - t),
+                self.shutdown_error,
+            )
         if self.mode == "handoff":
             return ("handoff",)
         if self.mode == "handoff_error":
@@ -906,6 +996,11 @@ class BedsideClock:
                 if self.mode == "test" and t >= self.test_until:
                     if self._start_wallet_handoff(t):
                         return 0
+                if self.mode == "shutdown" and t >= self.shutdown_until:
+                    self._start_shutdown(t)
+                if self.mode == "shutdown_error" and t >= self.shutdown_error_until:
+                    self.mode = "clock"
+                    self.shutdown_error = ""
                 if self.mode == "handoff_error" and t >= self.handoff_error_until:
                     self.mode = "clock"
                     self.handoff_error = ""
@@ -932,6 +1027,12 @@ class BedsideClock:
                 if key != self._last_frame_key:
                     if self.mode == "test":
                         self._draw_test(t)
+                    elif self.mode == "shutdown":
+                        self._draw_shutdown(t)
+                    elif self.mode == "shutdown_wait":
+                        self._draw_shutdown_wait()
+                    elif self.mode == "shutdown_error":
+                        self._draw_shutdown_error(t)
                     elif self.mode == "handoff":
                         self._draw_handoff_wait()
                     elif self.mode == "handoff_error":

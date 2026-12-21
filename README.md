@@ -15,7 +15,7 @@ Target stack: **Raspberry Pi 3B + Waveshare 3.5″ LCD (F) + Raspberry Pi OS Lit
 - **Night mode** (default 22:00–07:00): warmer colors, software dim, optional backlight drop
 - **Tap to peek**: brief day brightness when you touch the panel
 - **`display.rotate`** (`90`/`270` landscape, `0`/`180` portrait) for your stand
-- **Hidden gestures**: bottom-right wallet handoff; top-left Wi‑Fi; center long-press sets local timezone; bottom-left short tap shows home time (long-press sets home)
+- **Hidden gestures**: bottom-right wallet handoff; top-left Wi‑Fi; top-right shutdown; center long-press sets local timezone; bottom-left short tap shows home time (long-press sets home)
 - **systemd** unit on `multi-user.target` (Lite)
 
 ## Using the clock
@@ -39,6 +39,7 @@ These boxes are **not** drawn on the real clock. They show where to touch, as yo
 | Zone | Gesture | What it does |
 | --- | --- | --- |
 | Top-left | Hold ~1.5 s, release, tap 3 times | Toggle Wi‑Fi |
+| Top-right | Hold ~1.5 s, release, tap 3 times | Shutdown countdown |
 | Bottom-right | Hold ~1.5 s, release, tap 3 times | Open wallet countdown |
 | Center | Long-press ~1.5 s, then release | Set the **local** timezone |
 | Bottom-left | Short tap | Show / hide **home** time |
@@ -91,6 +92,12 @@ Hold + 3 taps in the **bottom-right** corner. The clock shows a 10-second countd
 After `gesture.wallet_idle_minutes` with no touch, the wallet stops and the clock returns. Bluetooth stays off when the clock comes back. PiWalletSV’s own sleep timeout can fight that — turn it off in the wallet settings if the PIN screen comes back too soon.
 
 In the wallet, **Settings → Maintenance → Airgap status** will usually show **Wi‑Fi** and **Bluetooth** as **Active** on this clock+wallet card. That is expected; see [Airgap status after the clock is installed](#airgap-status-after-the-clock-is-installed).
+
+### Shutdown
+
+Hold ~1.5 seconds in the **top-right** corner, release, then tap 3 times. The clock shows a 10-second countdown. Tap anywhere to cancel and return to the clock. When the countdown finishes, the Pi powers off cleanly. On a Pi 3B the board stays halted until you unplug power and plug it back in.
+
+Rerun `sudo ./scripts/install.sh` from `~/bedside-clock` after pulling this change so `/usr/local/sbin/bedside-poweroff` and its sudoers line are installed, then `sudo systemctl restart bedside-clock`.
 
 ## Hardware
 
@@ -303,6 +310,7 @@ Useful knobs:
 | `wifi.*` | Wi‑Fi gesture corner, auto-off minutes, status-screen time, `banner` |
 | `timezone.*` | Center long-press → Region / City scroller (`hold_seconds`, `center_size`) |
 | `home_timezone.*` | Bottom-left short tap shows home time; long-press sets home zone |
+| `shutdown.*` | Top-right hold + taps, then countdown (`countdown_seconds`, default 10). Tap cancels. `gesture_enabled: false` turns it off |
 
 LCD (F)’s framebuffer is native **320×480 portrait**. The clock draws a **480×320 landscape** UI and rotates it onto the panel (`rotate: 270` by default). If landscape looks upside-down on your stand, use `90`. For portrait, set `width: 320`, `height: 480`, and `rotate: 0` (or `180`).
 
@@ -337,6 +345,7 @@ A crosshair follows each touch and the hot zones are outlined. If the crosshair 
 | `sudo bedside-wifi on\|off` | Wi‑Fi radio |
 | `sudo bedside-mode wallet\|clock` | Switch apps by hand; `wallet` turns Wi‑Fi and Bluetooth off |
 | `sudo bedside-timezone get\|set Area/City` | OS timezone |
+| `sudo bedside-poweroff` | Power off the Pi (same helper the shutdown gesture uses) |
 
 Turn Wi‑Fi off with the gesture, `sudo bedside-wifi off`, or `sudo rfkill block wifi` — **not** `dtoverlay=disable-wifi` in `config.txt`, which removes the radio until you edit the file and reboot. Wallet handoff also blocks Bluetooth and leaves it off when the clock returns. To use Bluetooth again: `sudo rfkill unblock bluetooth` and `sudo systemctl start bluetooth`. To remove the Bluetooth hardware until the next boot-config edit, add `dtoverlay=disable-bt` to `/boot/firmware/config.txt`.
 
@@ -355,7 +364,7 @@ backlight:
   night_level: 15
 ```
 
-Set `gesture.handoff: false` to keep the wallet countdown only (no app switch). Disable timezone or home gestures with `timezone.gesture_enabled: false` or `home_timezone.enabled: false`.
+Set `gesture.handoff: false` to keep the wallet countdown only (no app switch). Disable timezone, home, or shutdown gestures with `timezone.gesture_enabled: false`, `home_timezone.enabled: false`, or `shutdown.gesture_enabled: false`.
 
 ## Run manually (debug)
 
@@ -382,7 +391,7 @@ config.yaml        # Defaults for 480×320 Waveshare LCD (F)
 docs/screenshots/  # UI captures used in this README
 run_clock.py       # Entry point
 systemd/           # bedside-panel-on + bedside-clock services
-scripts/           # install, panel-on, wifi/mode/timezone helpers
+scripts/           # install, panel-on, wifi/mode/timezone/shutdown helpers
 tests/             # Night mode, rotation, gesture, touch scaling
 3dPrints/          # Optional stand models and slicer preview
 ```

@@ -73,6 +73,8 @@ class MergeConfigTests(unittest.TestCase):
             # Unchanged defaults still present
             self.assertEqual(loaded["display"]["width"], 480)
             self.assertEqual(loaded["gesture"]["taps"], 3)
+            self.assertEqual(loaded["shutdown"]["corner"], "top_right")
+            self.assertEqual(loaded["shutdown"]["countdown_seconds"], 10)
 
     def test_format_scalar_styles(self) -> None:
         fmt = self.merge.format_scalar

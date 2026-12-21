@@ -98,14 +98,15 @@ cp "${INSTALL_DIR}/systemd/bedside-return-clock.timer" /etc/systemd/system/bedsi
 # Allow the service user to open DRM/input devices for fullscreen + touch.
 usermod -aG video,render,input "${SERVICE_USER}" 2>/dev/null || usermod -aG video,input "${SERVICE_USER}" || true
 
-echo "==> Installing Wi‑Fi + mode-switch + timezone helpers"
+echo "==> Installing Wi‑Fi + mode-switch + timezone + shutdown helpers"
 # Root-owned copies: the app dir is owned by the service user, so sudo must not point there.
 install -m 0755 -o root -g root "${INSTALL_DIR}/scripts/bedside-wifi" /usr/local/sbin/bedside-wifi
 install -m 0755 -o root -g root "${INSTALL_DIR}/scripts/bedside-mode" /usr/local/sbin/bedside-mode
 install -m 0755 -o root -g root "${INSTALL_DIR}/scripts/bedside-idle-watch" /usr/local/sbin/bedside-idle-watch
 install -m 0755 -o root -g root "${INSTALL_DIR}/scripts/bedside-timezone" /usr/local/sbin/bedside-timezone
+install -m 0755 -o root -g root "${INSTALL_DIR}/scripts/bedside-poweroff" /usr/local/sbin/bedside-poweroff
 chmod 0755 "${INSTALL_DIR}/scripts/panel-on.sh" "${INSTALL_DIR}/scripts/bedside-idle-watch" \
-  "${INSTALL_DIR}/scripts/bedside-timezone"
+  "${INSTALL_DIR}/scripts/bedside-timezone" "${INSTALL_DIR}/scripts/bedside-poweroff"
 SUDOERS_TMP="$(mktemp)"
 {
   printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/bedside-wifi on, /usr/local/sbin/bedside-wifi off\n' \
@@ -115,11 +116,13 @@ SUDOERS_TMP="$(mktemp)"
   # Args include Area/Location (with '/'); helper validates against zoneinfo.
   printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/bedside-timezone\n' \
     "${SERVICE_USER}"
+  printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/bedside-poweroff\n' \
+    "${SERVICE_USER}"
 } > "${SUDOERS_TMP}"
 if visudo -cf "${SUDOERS_TMP}" >/dev/null; then
   install -m 0440 -o root -g root "${SUDOERS_TMP}" /etc/sudoers.d/bedside-clock
 else
-  echo "    sudoers rule failed validation; Wi‑Fi / wallet / timezone gestures will not work" >&2
+    echo "    sudoers rule failed validation; Wi‑Fi / wallet / timezone / shutdown gestures will not work" >&2
 fi
 rm -f "${SUDOERS_TMP}"
 touch /var/log/bedside-mode.log

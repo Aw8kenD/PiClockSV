@@ -87,6 +87,12 @@ DEFAULTS: dict[str, Any] = {
         # How long the confirmation stays up after a successful change.
         "status_seconds": 4,
     },
+    "shutdown": {
+        # Top-right hold + taps, then a countdown. Tap cancels. Then power off.
+        "gesture_enabled": True,
+        "corner": "top_right",
+        "countdown_seconds": 10,
+    },
     "home_timezone": {
         # Short tap bottom-left shows home time; long-press sets it (Region/City).
         "enabled": True,
