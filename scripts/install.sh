@@ -98,6 +98,24 @@ cp "${INSTALL_DIR}/systemd/bedside-return-clock.timer" /etc/systemd/system/bedsi
 # Allow the service user to open DRM/input devices for fullscreen + touch.
 usermod -aG video,render,input "${SERVICE_USER}" 2>/dev/null || usermod -aG video,input "${SERVICE_USER}" || true
 
+echo "==> Allowing the clock to switch the panel backlight"
+# The clock runs as the service user. gpio-backlight nodes are otherwise root-only,
+# so a brightness write of 0 never reaches the panel.
+cat > /etc/udev/rules.d/99-bedside-backlight.rules <<'EOF'
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness /sys/class/backlight/%k/bl_power"
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chmod 0664 /sys/class/backlight/%k/brightness /sys/class/backlight/%k/bl_power"
+EOF
+udevadm control --reload-rules 2>/dev/null || true
+for b in /sys/class/backlight/*; do
+  [ -e "$b/brightness" ] || continue
+  chgrp video "$b/brightness" 2>/dev/null || true
+  chmod 0664 "$b/brightness" 2>/dev/null || true
+  if [ -e "$b/bl_power" ]; then
+    chgrp video "$b/bl_power" 2>/dev/null || true
+    chmod 0664 "$b/bl_power" 2>/dev/null || true
+  fi
+done
+
 echo "==> Installing Wi‑Fi + mode-switch + timezone + shutdown helpers"
 # Root-owned copies: the app dir is owned by the service user, so sudo must not point there.
 install -m 0755 -o root -g root "${INSTALL_DIR}/scripts/bedside-wifi" /usr/local/sbin/bedside-wifi

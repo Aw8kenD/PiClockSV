@@ -341,6 +341,11 @@ class BedsideClock:
         self._was_night = None
         self._peeking = False
         self._last_frame_key = None
+        if off:
+            self.backlight.set_level(0)
+        else:
+            night = self._night_active(datetime.now())
+            self._apply_backlight(night, False)
 
     def _format_time(self, now: datetime) -> tuple[str, str]:
         fmt = self.cfg["time_format"]
@@ -618,7 +623,7 @@ class BedsideClock:
     def _draw_clock(self, now: datetime, t: float) -> None:
         night = self._night_active(now)
         peeking = self._peeking_now()
-        if night != self._was_night or peeking != self._peeking:
+        if self.backlight_off or night != self._was_night or peeking != self._peeking:
             self._apply_backlight(night, peeking)
             self._was_night = night
             self._peeking = peeking
