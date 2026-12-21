@@ -55,6 +55,8 @@ class NightModeTests(unittest.TestCase):
         self.assertTrue(cfg["shutdown"]["gesture_enabled"])
         self.assertEqual(cfg["shutdown"]["corner"], "top_right")
         self.assertEqual(cfg["shutdown"]["countdown_seconds"], 10)
+        self.assertTrue(cfg["backlight"]["gesture_enabled"])
+        self.assertEqual(cfg["backlight"]["hold_seconds"], 1.5)
 
 
 class RotateTests(unittest.TestCase):

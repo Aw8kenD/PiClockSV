@@ -46,6 +46,10 @@ backlight:
   day_level: 100
   night_level: 100
   max_value: 1
+  # Long-press anywhere outside the other touch zones, then release, to turn
+  # the backlight off. A short tap turns it back on. No extra taps.
+  gesture_enabled: true
+  hold_seconds: 1.5
 
 touch:
   # Tap the screen to temporarily use day brightness (seconds). 0 disables.

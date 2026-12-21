@@ -82,6 +82,68 @@ class CenterLongPress(ZonePress):
         return super().on_up(t) == "hold"
 
 
+class OpenAreaLongPress:
+    """Long-press on the screen outside the other hot zones, then release."""
+
+    IDLE = "idle"
+    PRESSING = "pressing"
+    HELD = "held"
+
+    def __init__(self, hold_seconds: float = 1.5, slack: int = 24) -> None:
+        self.hold_seconds = float(hold_seconds)
+        self.slack = int(slack)
+        self.zones: list[tuple[int, int, int, int]] = []
+        self._reset()
+
+    def set_zones(self, zones: list[tuple[int, int, int, int]]) -> None:
+        self.zones = list(zones)
+
+    def _reset(self) -> None:
+        self.state = self.IDLE
+        self.press_start = 0.0
+        self.origin = (0.0, 0.0)
+
+    def in_open_area(self, x: float, y: float, slack: int = 0) -> bool:
+        for x0, y0, x1, y1 in self.zones:
+            if x0 - slack <= x < x1 + slack and y0 - slack <= y < y1 + slack:
+                return False
+        return True
+
+    def tick(self, t: float) -> None:
+        if self.state == self.PRESSING and t - self.press_start >= self.hold_seconds:
+            self.state = self.HELD
+
+    def on_down(self, x: float, y: float, t: float) -> None:
+        self.tick(t)
+        if self.state == self.IDLE and self.in_open_area(x, y):
+            self.state = self.PRESSING
+            self.press_start = t
+            self.origin = (x, y)
+
+    def on_move(self, x: float, y: float, t: float) -> None:
+        self.tick(t)
+        if self.state not in (self.PRESSING, self.HELD):
+            return
+        ox, oy = self.origin
+        drifted = abs(x - ox) > self.slack or abs(y - oy) > self.slack
+        if drifted or not self.in_open_area(x, y, self.slack):
+            self._reset()
+
+    def on_up(self, t: float) -> bool:
+        """Return True when a completed long-press is released."""
+        self.tick(t)
+        fired = self.state == self.HELD
+        self._reset()
+        return fired
+
+    def progress(self, t: float) -> float:
+        if self.state == self.PRESSING:
+            return min(1.0, (t - self.press_start) / self.hold_seconds)
+        if self.state == self.HELD:
+            return 1.0
+        return 0.0
+
+
 class CornerPress(ZonePress):
     """Short tap or long-press in a named corner."""
 

@@ -15,7 +15,7 @@ Target stack: **Raspberry Pi 3B + Waveshare 3.5″ LCD (F) + Raspberry Pi OS Lit
 - **Night mode** (default 22:00–07:00): warmer colors, software dim, optional backlight drop
 - **Tap to peek**: brief day brightness when you touch the panel
 - **`display.rotate`** (`90`/`270` landscape, `0`/`180` portrait) for your stand
-- **Hidden gestures**: bottom-right wallet handoff; top-left Wi‑Fi; top-right shutdown; center long-press sets local timezone; bottom-left short tap shows home time (long-press sets home)
+- **Hidden gestures**: bottom-right wallet handoff; top-left Wi‑Fi; top-right shutdown; center long-press sets local timezone; bottom-left short tap shows home time (long-press sets home); long-press the open area to turn the backlight off, short tap to turn it on
 - **systemd** unit on `multi-user.target` (Lite)
 
 ## Using the clock
@@ -44,8 +44,14 @@ These boxes are **not** drawn on the real clock. They show where to touch, as yo
 | Center | Long-press ~1.5 s, then release | Set the **local** timezone |
 | Bottom-left | Short tap | Show / hide **home** time |
 | Bottom-left | Long-press ~1.5 s, then release | Set the **home** timezone |
+| Open area | Long-press ~1.5 s, then release | Turn the backlight off |
+| Anywhere | Short tap, while the backlight is off | Turn the backlight on |
 
-A small ring fills while you hold. Lift early or drag out of the zone to cancel.
+A small ring fills while you hold. Lift early or drag out of the zone to cancel. The open area is the rest of the screen, outside the boxes above.
+
+### Backlight
+
+Long-press the open area for about 1.5 seconds and release. No extra taps. The backlight turns off and the panel goes black. A short tap turns the backlight back on. This works by day and at night. Night mode does not turn the backlight back on by itself.
 
 ### Wi‑Fi
 
@@ -303,6 +309,7 @@ Useful knobs:
 | `night_mode.dim_factor` | Extra software dim at night (`0.0`–`1.0`) |
 | `backlight.mode` | `waveshare`, `sysfs`, or `none` |
 | `backlight.day_level` / `night_level` | Panel brightness when a backlight path exists |
+| `backlight.gesture_enabled` / `hold_seconds` | Long-press the open area to turn the backlight off; a short tap turns it on |
 | `time_format.hour` | `12` or `24` |
 | `touch.peek_seconds` | Tap brightens for N seconds (`0` = off) |
 | `touch.swap_xy` / `invert_x` / `invert_y` | Fix touch axes if `--touch-test` shows taps landing wrong |

@@ -48,6 +48,10 @@ DEFAULTS: dict[str, Any] = {
         "day_level": 100,
         "night_level": 20,
         "max_value": 100,
+        # Long-press the open area (outside the other zones) to turn the backlight off.
+        # A short tap turns it back on.
+        "gesture_enabled": True,
+        "hold_seconds": 1.5,
     },
     "touch": {
         "peek_seconds": 30,

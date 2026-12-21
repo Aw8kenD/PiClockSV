@@ -18,7 +18,13 @@ import pygame
 from bedside_clock.backlight import Backlight
 from bedside_clock.config import is_night, load_config, map_touch, normalize_rotate
 from bedside_clock.fb1 import blit_to_fb, find_panel_fb
-from bedside_clock.gesture import CenterLongPress, CornerGesture, CornerPress, GestureConfig
+from bedside_clock.gesture import (
+    CenterLongPress,
+    CornerGesture,
+    CornerPress,
+    GestureConfig,
+    OpenAreaLongPress,
+)
 from bedside_clock.handoff import last_error, switch_to_wallet
 from bedside_clock.poweroff import request_poweroff
 from bedside_clock.home_zone import home_label, home_now, load_home_zone, save_home_zone
@@ -92,6 +98,13 @@ class BedsideClock:
         )
         self.day_level = int(bl.get("day_level", 100))
         self.night_level = int(bl.get("night_level", 20))
+        self.backlight_off = False
+        self._backlight_wake = False
+        self.backlight_gesture: OpenAreaLongPress | None = None
+        if bool(bl.get("gesture_enabled", True)):
+            self.backlight_gesture = OpenAreaLongPress(
+                hold_seconds=float(bl.get("hold_seconds", 1.5)),
+            )
 
         touch = config["touch"]
         self.peek_seconds = max(0, int(touch.get("peek_seconds", 30)))
@@ -211,6 +224,14 @@ class BedsideClock:
                     shutdown_gesture, self.width, self.height
                 )
 
+        if self.backlight_gesture is not None:
+            zones = [gesture.rect for gesture in self.gestures.values()]
+            if self.center_gesture is not None:
+                zones.append(self.center_gesture.rect)
+            if self.home_gesture is not None:
+                zones.append(self.home_gesture.rect)
+            self.backlight_gesture.set_zones(zones)
+
         self._was_night: bool | None = None
         self._peeking = False
         self._last_frame_key: tuple | None = None
@@ -304,8 +325,22 @@ class BedsideClock:
         }
 
     def _apply_backlight(self, night: bool, peeking: bool) -> None:
+        if self.backlight_off:
+            self.backlight.set_level(0)
+            return
         level = self.day_level if (not night or peeking) else self.night_level
         self.backlight.set_level(level)
+
+    def _set_backlight_off(self, off: bool) -> None:
+        self.backlight_off = off
+        if off:
+            self.peek_until = 0.0
+            log.info("Backlight off")
+        else:
+            log.info("Backlight on")
+        self._was_night = None
+        self._peeking = False
+        self._last_frame_key = None
 
     def _format_time(self, now: datetime) -> tuple[str, str]:
         fmt = self.cfg["time_format"]
@@ -328,6 +363,14 @@ class BedsideClock:
     def _on_touch(self, kind: str, x: float, y: float, t: float) -> None:
         """Handle a touch in logical (as-seen) coordinates."""
         self.last_touch = (x, y, kind)
+        if self.backlight_off and self.mode == "clock":
+            if kind == "down":
+                log.debug("touch down logical=(%.0f, %.0f)", x, y)
+                self._backlight_wake = True
+            elif kind == "up" and getattr(self, "_backlight_wake", False):
+                self._backlight_wake = False
+                self._set_backlight_off(False)
+            return
         if kind == "down":
             log.debug("touch down logical=(%.0f, %.0f)", x, y)
             if self.peek_seconds > 0 and self.mode == "clock":
@@ -371,6 +414,13 @@ class BedsideClock:
                     self._open_timezone_picker(t, target="home")
                 elif action == "tap":
                     self._toggle_home_display(t)
+        if self.backlight_gesture is not None and not self.backlight_off:
+            if kind == "down":
+                self.backlight_gesture.on_down(x, y, t)
+            elif kind == "move":
+                self.backlight_gesture.on_move(x, y, t)
+            elif kind == "up" and self.backlight_gesture.on_up(t):
+                self._set_backlight_off(True)
 
     def _trigger(self, name: str, t: float) -> None:
         if name == "mode":
@@ -621,6 +671,8 @@ class BedsideClock:
             self._draw_center_feedback(self.center_gesture, colors["accent"], t)
         if self.home_gesture is not None:
             self._draw_center_feedback(self.home_gesture, colors["accent"], t)
+        if self.backlight_gesture is not None and self.backlight_gesture.state != self.backlight_gesture.IDLE:
+            self._draw_open_hold_feedback(self.backlight_gesture, colors["accent"], t)
         self._present()
 
     def _draw_radios_banner(self) -> int:
@@ -687,6 +739,19 @@ class BedsideClock:
             for i in range(g.cfg.taps):
                 dot = (center[0] - 14 + i * 14, center[1])
                 pygame.draw.circle(self.canvas, color, dot, 4, 0 if i < g.taps else 1)
+
+    def _draw_open_hold_feedback(
+        self, g: OpenAreaLongPress, color: tuple[int, int, int], t: float
+    ) -> None:
+        center = (int(g.origin[0]), int(g.origin[1]))
+        radius = 22
+        box = pygame.Rect(center[0] - radius, center[1] - radius, radius * 2, radius * 2)
+        progress = g.progress(t)
+        if progress >= 1.0:
+            pygame.draw.circle(self.canvas, color, center, radius, 3)
+        elif progress > 0:
+            start = math.pi / 2
+            pygame.draw.arc(self.canvas, color, box, start, start + progress * 2 * math.pi, 3)
 
     def _draw_center_feedback(
         self, g: CenterLongPress, color: tuple[int, int, int], t: float
@@ -967,13 +1032,32 @@ class BedsideClock:
             if self.home_gesture is not None
             else None
         )
+        backlight_hold = (
+            (
+                self.backlight_gesture.state,
+                round(self.backlight_gesture.progress(t) * 10),
+            )
+            if self.backlight_gesture is not None
+            else None
+        )
         home_line = (
             math.ceil(self.home_show_until - t) if self.home_show_until else 0,
             math.ceil(self.home_hint_until - t) if self.home_hint_until else 0,
             self.home_zone,
         )
         wifi = (self.wifi_is_on, self._wifi_minutes_left(t))
-        return ("clock", now.second, self._peeking_now(), gestures, center, home, home_line, wifi)
+        return (
+            "clock",
+            now.second,
+            self._peeking_now(),
+            gestures,
+            center,
+            home,
+            home_line,
+            wifi,
+            self.backlight_off,
+            backlight_hold,
+        )
 
     def run(self) -> int:
         self._apply_backlight(False, False)
@@ -989,6 +1073,8 @@ class BedsideClock:
                     self.center_gesture.tick(t)
                 if self.home_gesture is not None:
                     self.home_gesture.tick(t)
+                if self.backlight_gesture is not None:
+                    self.backlight_gesture.tick(t)
                 if self.home_show_until and t >= self.home_show_until:
                     self.home_show_until = 0.0
                 if self.home_hint_until and t >= self.home_hint_until:
